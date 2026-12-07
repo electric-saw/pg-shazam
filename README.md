@@ -8,7 +8,7 @@ Todo:
 
 -   ~~Adjust parser~~ (done: lexer symbols, enhanced parser, EnhancedRing)
 -   ~~Ensure table state on shazam db in all pgs~~ (done: catalog init fails fast if any primary misses it)
--   Distributed kv state
+-   ~~Distributed kv state~~ (done: HashSet replicado via raft — SetKV/DeleteKV no FSM, hook espelha no store local)
 -   ~~Separar error e fatal~~ (done: QueryError → proto3 ErrorResponse; fatal closes connection)
 -   ~~Tratar erro de timeout com o pg~~ (done: pool.queryTimeout, cancels query and reports 57014)
 

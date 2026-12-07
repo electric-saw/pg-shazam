@@ -2,7 +2,9 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dgraph-io/badger/v2"
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
@@ -28,6 +30,15 @@ type stateStore struct {
 	client        *badger.DB
 	activeSession map[uint32]CancelSession
 	shazam        ShazamDB // For DB access
+	kvWriter      KVReplicator
+}
+
+// kvKeyPrefix namespaces HashSet keys in the replicated KV store so they
+// cannot collide with other entries.
+const kvKeyPrefix = "hashset:"
+
+func kvKey(database, table string) string {
+	return kvKeyPrefix + database + ":" + table
 }
 
 func (s *stateStore) GetHashSet(database, table string) (*HashSet, error) {
@@ -55,8 +66,9 @@ func (s *stateStore) GetHashSet(database, table string) (*HashSet, error) {
 			return nil, err
 		}
 
-		// Cache it for next time
-		_ = s.SetHashSet(hs)
+		// Cache it for next time (local-only: a cache miss is not a
+		// state change and must not write to the replicated log)
+		_ = s.setHashSetLocal(hs)
 		log.Infof("Loaded shard definition from database for table %s: %v", table, hs.Fields)
 		return hs, nil
 	}
@@ -111,7 +123,50 @@ func (s *stateStore) loadHashSetFromDB(database, table string) (*HashSet, error)
 	}, nil
 }
 
+// SetHashSet stores a HashSet locally and replicates it to the other
+// proxies when KV replication is enabled (requires raft leadership; on a
+// follower the write stays local and a warning is logged).
 func (s *stateStore) SetHashSet(hash *HashSet) error {
+	if err := s.setHashSetLocal(hash); err != nil {
+		return err
+	}
+
+	if s.kvWriter != nil {
+		if err := s.kvWriter.SetKV(kvKey(hash.Database, hash.Table), hash.Encode()); err != nil {
+			log.Warnf("Failed to replicate HashSet %s:%s: %v", hash.Database, hash.Table, err)
+		}
+	}
+
+	return nil
+}
+
+// ApplyReplicatedKV mirrors a KV entry replicated from another proxy into
+// the local store. A nil value means delete.
+func (s *stateStore) ApplyReplicatedKV(key string, value []byte) error {
+	if !strings.HasPrefix(key, kvKeyPrefix) {
+		return nil // not ours to apply
+	}
+
+	badgerKey := []byte(strings.TrimPrefix(key, kvKeyPrefix))
+
+	txn := s.client.NewTransaction(true)
+	defer txn.Discard()
+
+	if value == nil {
+		err := txn.Delete(badgerKey)
+		if err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+			return err
+		}
+	} else {
+		if err := txn.Set(badgerKey, value); err != nil {
+			return err
+		}
+	}
+
+	return txn.Commit()
+}
+
+func (s *stateStore) setHashSetLocal(hash *HashSet) error {
 	key := []byte(fmt.Sprintf("%s:%s", hash.Database, hash.Table))
 
 	txn := s.client.NewTransaction(true)

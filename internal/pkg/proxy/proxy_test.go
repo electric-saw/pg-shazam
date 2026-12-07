@@ -80,6 +80,10 @@ func (m *mockStateStore) SetHashSet(hs *state.HashSet) error {
 	return nil
 }
 
+func (m *mockStateStore) ApplyReplicatedKV(key string, value []byte) error {
+	return nil
+}
+
 // TestCancellationManagerRegisterAndUnregister tests basic query registration
 func TestCancellationManagerRegisterAndUnregister(t *testing.T) {
 	store := newMockStateStore()

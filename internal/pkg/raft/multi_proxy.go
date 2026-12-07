@@ -57,6 +57,8 @@ const (
 	CommandUpdateStatus    = "update_status"
 	CommandLockDDL         = "lock_ddl"
 	CommandUnlockDDL       = "unlock_ddl"
+	CommandSetKV           = "set_kv"
+	CommandDeleteKV        = "delete_kv"
 )
 
 // Event types
@@ -287,6 +289,63 @@ func (pc *ProxyCoordinator) UnlockDDL(operation string) error {
 
 	future := pc.raft.Apply(data, 5*time.Second)
 	return future.Error()
+}
+
+// SetKV replicates a KV entry to all proxies in the cluster. Only the
+// leader can apply; callers on followers get an error and should retry
+// against the leader or fall back to a local-only write.
+func (pc *ProxyCoordinator) SetKV(key string, value []byte) error {
+	if pc.raft.State() != raft.Leader {
+		return fmt.Errorf("not the leader")
+	}
+
+	command := map[string]interface{}{
+		"type": CommandSetKV,
+		"data": map[string]interface{}{
+			"key":   key,
+			"value": value,
+		},
+	}
+
+	data, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+
+	future := pc.raft.Apply(data, 5*time.Second)
+	return future.Error()
+}
+
+// DeleteKV removes a replicated KV entry from all proxies.
+func (pc *ProxyCoordinator) DeleteKV(key string) error {
+	if pc.raft.State() != raft.Leader {
+		return fmt.Errorf("not the leader")
+	}
+
+	command := map[string]interface{}{
+		"type": CommandDeleteKV,
+		"data": map[string]string{"key": key},
+	}
+
+	data, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+
+	future := pc.raft.Apply(data, 5*time.Second)
+	return future.Error()
+}
+
+// GetKV returns the locally replicated value for key.
+func (pc *ProxyCoordinator) GetKV(key string) ([]byte, bool) {
+	return pc.fsm.GetKV(key)
+}
+
+// SetKVHook registers a callback invoked with every KV entry applied from
+// the Raft log (nil value means delete), so followers can mirror the
+// replicated state into their local store.
+func (pc *ProxyCoordinator) SetKVHook(hook func(key string, value []byte)) {
+	pc.fsm.SetKVHook(hook)
 }
 
 // GetBestProxy returns the proxy with the lowest load

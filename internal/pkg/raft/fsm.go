@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ type ProxyFSM struct {
 	proxies      map[string]*ProxyPeer
 	ddlLocks     map[string]*DDLLock
 	clusterState map[string]interface{}
+	kv           map[string][]byte
+	kvHook       func(key string, value []byte) // notified on replicated KV changes
 	lastApplied  uint64
 }
 
@@ -42,7 +45,25 @@ func NewProxyFSM(coordinator *ProxyCoordinator) *ProxyFSM {
 		proxies:      make(map[string]*ProxyPeer),
 		ddlLocks:     make(map[string]*DDLLock),
 		clusterState: make(map[string]interface{}),
+		kv:           make(map[string][]byte),
 	}
+}
+
+// SetKVHook registers a callback invoked with the key/value of every KV
+// entry applied from the Raft log (used to mirror replicated state into
+// the local store, e.g. shard definitions).
+func (f *ProxyFSM) SetKVHook(hook func(key string, value []byte)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kvHook = hook
+}
+
+// GetKV returns the replicated value for key, if any.
+func (f *ProxyFSM) GetKV(key string) ([]byte, bool) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	v, ok := f.kv[key]
+	return v, ok
 }
 
 // Apply applies a Raft log entry to the FSM
@@ -73,6 +94,10 @@ func (f *ProxyFSM) Apply(logEntry *raft.Log) interface{} {
 		return f.applyLockDDL(cmd.Data)
 	case CommandUnlockDDL:
 		return f.applyUnlockDDL(cmd.Data)
+	case CommandSetKV:
+		return f.applySetKV(cmd.Data)
+	case CommandDeleteKV:
+		return f.applyDeleteKV(cmd.Data)
 	default:
 		log.Warnf("Unknown command type: %s", cmd.Type)
 		return fmt.Errorf("unknown command type: %s", cmd.Type)
@@ -339,6 +364,56 @@ func (f *ProxyFSM) applyUnlockDDL(data interface{}) interface{} {
 	return nil
 }
 
+// applySetKV stores a replicated KV entry and notifies the local hook.
+func (f *ProxyFSM) applySetKV(data interface{}) interface{} {
+	dataMap, ok := data.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("invalid data format for set kv")
+	}
+
+	key, ok := dataMap["key"].(string)
+	if !ok {
+		return fmt.Errorf("invalid key format for set kv")
+	}
+
+	// JSON encodes []byte as a base64 string; decode it back.
+	valueStr, ok := dataMap["value"].(string)
+	if !ok {
+		return fmt.Errorf("invalid value format for set kv")
+	}
+	value, err := base64.StdEncoding.DecodeString(valueStr)
+	if err != nil {
+		return fmt.Errorf("invalid base64 value for set kv: %w", err)
+	}
+
+	f.kv[key] = value
+
+	if f.kvHook != nil {
+		f.kvHook(key, value)
+	}
+	return nil
+}
+
+// applyDeleteKV removes a replicated KV entry and notifies the local hook.
+func (f *ProxyFSM) applyDeleteKV(data interface{}) interface{} {
+	dataMap, ok := data.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("invalid data format for delete kv")
+	}
+
+	key, ok := dataMap["key"].(string)
+	if !ok {
+		return fmt.Errorf("invalid key format for delete kv")
+	}
+
+	delete(f.kv, key)
+
+	if f.kvHook != nil {
+		f.kvHook(key, nil)
+	}
+	return nil
+}
+
 // Snapshot returns a snapshot of the current FSM state
 func (f *ProxyFSM) Snapshot() (raft.FSMSnapshot, error) {
 	f.mu.RLock()
@@ -346,15 +421,16 @@ func (f *ProxyFSM) Snapshot() (raft.FSMSnapshot, error) {
 
 	// Create a snapshot of the current state
 	snapshot := &ProxyFSMSnapshot{
-		proxies:      make(map[string]*ProxyPeer),
-		ddlLocks:     make(map[string]*DDLLock),
-		clusterState: make(map[string]interface{}),
-		lastApplied:  f.lastApplied,
+		Proxies:      make(map[string]*ProxyPeer),
+		DDLLocks:     make(map[string]*DDLLock),
+		ClusterState: make(map[string]interface{}),
+		KV:           make(map[string][]byte),
+		LastApplied:  f.lastApplied,
 	}
 
 	// Deep copy proxies
 	for k, v := range f.proxies {
-		snapshot.proxies[k] = &ProxyPeer{
+		snapshot.Proxies[k] = &ProxyPeer{
 			ID:       v.ID,
 			Address:  v.Address,
 			Status:   v.Status,
@@ -365,7 +441,7 @@ func (f *ProxyFSM) Snapshot() (raft.FSMSnapshot, error) {
 
 	// Deep copy DDL locks
 	for k, v := range f.ddlLocks {
-		snapshot.ddlLocks[k] = &DDLLock{
+		snapshot.DDLLocks[k] = &DDLLock{
 			Operation: v.Operation,
 			LockedBy:  v.LockedBy,
 			Timestamp: v.Timestamp,
@@ -375,7 +451,12 @@ func (f *ProxyFSM) Snapshot() (raft.FSMSnapshot, error) {
 
 	// Copy cluster state
 	for k, v := range f.clusterState {
-		snapshot.clusterState[k] = v
+		snapshot.ClusterState[k] = v
+	}
+
+	// Copy replicated KV state
+	for k, v := range f.kv {
+		snapshot.KV[k] = v
 	}
 
 	return snapshot, nil
@@ -394,10 +475,11 @@ func (f *ProxyFSM) Restore(rc io.ReadCloser) error {
 	}
 
 	// Restore state
-	f.proxies = snapshot.proxies
-	f.ddlLocks = snapshot.ddlLocks
-	f.clusterState = snapshot.clusterState
-	f.lastApplied = snapshot.lastApplied
+	f.proxies = snapshot.Proxies
+	f.ddlLocks = snapshot.DDLLocks
+	f.clusterState = snapshot.ClusterState
+	f.kv = snapshot.KV
+	f.lastApplied = snapshot.LastApplied
 
 	log.Infof("Restored FSM state from snapshot: %d proxies, %d DDL locks", len(f.proxies), len(f.ddlLocks))
 
@@ -508,12 +590,14 @@ func (f *ProxyFSM) GetDDLLocks() map[string]*DDLLock {
 	return result
 }
 
-// ProxyFSMSnapshot represents a snapshot of the FSM state
+// ProxyFSMSnapshot represents a snapshot of the FSM state. Fields are
+// exported so encoding/json can marshal them.
 type ProxyFSMSnapshot struct {
-	proxies      map[string]*ProxyPeer  `json:"proxies"`
-	ddlLocks     map[string]*DDLLock    `json:"ddl_locks"`
-	clusterState map[string]interface{} `json:"cluster_state"`
-	lastApplied  uint64                 `json:"last_applied"`
+	Proxies      map[string]*ProxyPeer  `json:"proxies"`
+	DDLLocks     map[string]*DDLLock    `json:"ddl_locks"`
+	ClusterState map[string]interface{} `json:"cluster_state"`
+	KV           map[string][]byte      `json:"kv"`
+	LastApplied  uint64                 `json:"last_applied"`
 }
 
 // Persist writes the snapshot to the given sink

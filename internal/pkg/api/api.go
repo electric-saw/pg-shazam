@@ -64,6 +64,17 @@ func NewAPI(configFile string) (*Api, error) {
 			log.Warnf("Failed to register proxy on startup: %v", err)
 		}
 
+		// Replicate shard definitions across proxies: local HashSet writes
+		// go through raft, and entries replicated from other proxies come
+		// back through the hook into each proxy's local store.
+		shazam.StateServer.EnableKVReplication(coordinator)
+		store := shazam.GetStateManager()
+		coordinator.SetKVHook(func(key string, value []byte) {
+			if err := store.ApplyReplicatedKV(key, value); err != nil {
+				log.Warnf("Failed to apply replicated KV %s: %v", key, err)
+			}
+		})
+
 		log.Infof("Raft multi-proxy support enabled for node %s", conf.NodeID)
 	} else {
 		log.Infof("Raft multi-proxy support disabled")
