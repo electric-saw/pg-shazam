@@ -5,7 +5,7 @@ import (
 	"sort"
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
-	"github.com/electric-saw/pg-shazam/internal/pkg/parser"
+	"github.com/electric-saw/pg-shazam/pkg/parser"
 
 	"github.com/cespare/xxhash/v2"
 )
@@ -58,7 +58,7 @@ func getShardingKeyValue(qry *parser.Query, shardColumns []string) []byte {
 	for _, v := range qry.Conditions {
 		for _, col := range shardColumns {
 			if v.Field == col {
-				keyShard = keyShard + v.Value
+				keyShard += v.Value
 			}
 		}
 	}

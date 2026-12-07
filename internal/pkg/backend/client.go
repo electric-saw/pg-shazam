@@ -6,7 +6,7 @@ import (
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/config"
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
-	"github.com/jackc/pgx/v4/pgxpool"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Client struct {
@@ -31,7 +31,7 @@ func NewClient(server *config.Server, poolConf *config.Pool) (*Client, error) {
 
 	poolConf.EnsureParams(connConfig)
 
-	pool, err := pgxpool.ConnectConfig(context.Background(), connConfig)
+	pool, err := pgxpool.NewWithConfig(context.Background(), connConfig)
 	if err != nil {
 		return nil, err
 	}

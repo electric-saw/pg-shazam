@@ -21,12 +21,22 @@ func NewStateServer(shazam *config.Shazam) (StateServer, error) {
 }
 
 type stateServer struct {
-	server *badger.DB
+	server   *badger.DB
+	kvWriter KVReplicator
 }
 
-func (s *stateServer) GetClient() StateStore {
+// EnableKVReplication makes clients created afterwards replicate HashSet
+// writes through w.
+func (s *stateServer) EnableKVReplication(w KVReplicator) {
+	s.kvWriter = w
+}
+
+func (s *stateServer) GetClient(shazam ShazamDB) StateStore {
 	return &stateStore{
-		client: s.server,
+		client:        s.server,
+		activeSession: make(map[uint32]CancelSession),
+		shazam:        shazam,
+		kvWriter:      s.kvWriter,
 	}
 }
 

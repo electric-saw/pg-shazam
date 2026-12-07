@@ -4,29 +4,40 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
-	"github.com/jackc/pgproto3/v2"
+	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 type FrontendClient struct {
-	PID          uint32
+	ProcessID    uint32
 	SecretKey    uint32
+	Username     string
 	SetCommands  []string
 	CurrDatabase string //TODO: feed this
 	Backend      *pgproto3.Backend
 	Conn         net.Conn
 	MsgChan      chan pgproto3.FrontendMessage
 	NextChan     chan struct{}
+	CancelQry    chan struct{}
 }
 
 func NewFrontendClient(conn net.Conn) *FrontendClient {
-	return &FrontendClient{
-		Backend:  pgproto3.NewBackend(pgproto3.NewChunkReader(conn), conn),
+	client := &FrontendClient{
+		Backend:  pgproto3.NewBackend(conn, conn),
 		Conn:     conn,
 		MsgChan:  make(chan pgproto3.FrontendMessage),
 		NextChan: make(chan struct{}),
 	}
+
+	client.Backend.Trace(os.Stdout, pgproto3.TracerOptions{
+		SuppressTimestamps: false,
+		RegressMode:        false,
+	})
+
+	return client
+
 }
 
 func (f *FrontendClient) ReadClient(ctx context.Context) {

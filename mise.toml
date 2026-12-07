@@ -1,0 +1,235 @@
+[tools]
+go = "1.25"
+golangci-lint = "2.6"
+protoc = "33"
+
+[env]
+GO111MODULE = "on"
+BINDIR = "{{ config_root }}/bin"
+BINNAME = "pg-shazam"
+PKG = "./..."
+TAGS = ""
+TESTS = "."
+TESTFLAGS = ""
+LDFLAGS = "-w -s"
+GOFLAGS = ""
+
+[tasks.run]
+description = "Run the application with config file"
+run = "go run ./cmd/shazam"
+# Usage: mise run run -- start conf/sample.yaml
+
+[tasks.build]
+description = "Build the pg-shazam binary"
+run = """
+#!/usr/bin/env bash
+set -e
+
+# Extract git information
+GIT_COMMIT=$(git rev-parse HEAD)
+GIT_SHA=$(git rev-parse --short HEAD)
+GIT_TAG=$(git describe --tags --abbrev=0 --exact-match 2>/dev/null || echo "")
+if [ -n "$(git status --porcelain)" ]; then
+  GIT_DIRTY="dirty"
+else
+  GIT_DIRTY="clean"
+fi
+
+# Build LDFLAGS
+LDFLAGS="-w -s"
+if [ -n "$VERSION" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.version=$VERSION"
+fi
+
+VERSION_METADATA="unreleased"
+if [ -n "$GIT_TAG" ]; then
+  VERSION_METADATA=""
+fi
+
+LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.metadata=$VERSION_METADATA"
+LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.gitCommit=$GIT_COMMIT"
+LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.gitTreeState=$GIT_DIRTY"
+
+# Build
+mkdir -p "$BINDIR"
+go build -ldflags "$LDFLAGS" -o "$BINDIR/$BINNAME" ./cmd/shazam
+echo "Built $BINDIR/$BINNAME"
+"""
+
+[tasks.install]
+description = "Install binary to GOPATH/bin"
+run = "cd ./cmd/shazam && go install ."
+
+[tasks.test]
+description = "Run all tests (style + unit)"
+depends = ["build", "test-style", "test-unit"]
+
+[tasks.test-unit]
+description = "Run unit tests"
+run = """
+#!/usr/bin/env bash
+set -e
+
+echo ""
+echo "==> Running unit tests <=="
+
+ARCH=$(uname -p)
+TESTFLAGS="-v"
+
+# Add -race flag unless on s390x
+if [ "$ARCH" != "s390x" ]; then
+  TESTFLAGS="$TESTFLAGS -race"
+fi
+
+go test $GOFLAGS -run "$TESTS" $PKG $TESTFLAGS
+"""
+
+[tasks.test-style]
+description = "Run golangci-lint"
+run = "golangci-lint run"
+
+[tasks.coverage]
+description = "Generate code coverage report"
+run = "bash scripts/coverage.sh"
+
+[tasks.format]
+description = "Format code with goimports"
+run = "go list -f '{{.Dir}}' ./... | xargs goimports -w -local ."
+
+[tasks.build-cross]
+description = "Cross-compile for multiple platforms"
+run = """
+#!/usr/bin/env bash
+set -e
+
+# Extract git information
+GIT_COMMIT=$(git rev-parse HEAD)
+GIT_SHA=$(git rev-parse --short HEAD)
+GIT_TAG=$(git describe --tags --abbrev=0 --exact-match 2>/dev/null || echo "")
+if [ -n "$(git status --porcelain)" ]; then
+  GIT_DIRTY="dirty"
+else
+  GIT_DIRTY="clean"
+fi
+
+# Build LDFLAGS
+LDFLAGS="-w -s -extldflags '-static'"
+if [ -n "$VERSION" ]; then
+  LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.version=$VERSION"
+fi
+
+VERSION_METADATA="unreleased"
+if [ -n "$GIT_TAG" ]; then
+  VERSION_METADATA=""
+fi
+
+LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.metadata=$VERSION_METADATA"
+LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.gitCommit=$GIT_COMMIT"
+LDFLAGS="$LDFLAGS -X github.com/electric-saw/pg-shazam/internal/version.gitTreeState=$GIT_DIRTY"
+
+# Cross-compile
+TARGETS="darwin/amd64 linux/amd64 linux/386 linux/arm linux/arm64 linux/ppc64le linux/s390x windows/amd64"
+
+for target in $TARGETS; do
+  OS=$(echo $target | cut -d'/' -f1)
+  ARCH=$(echo $target | cut -d'/' -f2)
+
+  OUTPUT="_dist/$OS-$ARCH/$BINNAME"
+  if [ "$OS" = "windows" ]; then
+    OUTPUT="${OUTPUT}.exe"
+  fi
+
+  echo "Building for $OS/$ARCH..."
+  mkdir -p "_dist/$OS-$ARCH"
+  CGO_ENABLED=0 GOOS=$OS GOARCH=$ARCH go build -ldflags "$LDFLAGS" -o "$OUTPUT" ./cmd/shazam
+done
+
+echo "Cross-compilation complete in _dist/"
+"""
+
+[tasks.dist]
+description = "Create distribution packages"
+depends = ["build-cross"]
+run = """
+#!/usr/bin/env bash
+set -e
+
+cd _dist
+for dir in */; do
+  dir=${dir%/}
+  cp ../LICENSE "$dir/" 2>/dev/null || true
+  cp ../README.md "$dir/" 2>/dev/null || true
+
+  # Create tar.gz for non-Windows
+  if [[ ! "$dir" =~ windows ]]; then
+    tar -zcf "pg-shazam-${VERSION:-dev}-${dir}.tar.gz" "$dir"
+  else
+    # Create zip for Windows
+    zip -r "pg-shazam-${VERSION:-dev}-${dir}.zip" "$dir"
+  fi
+done
+cd ..
+echo "Distribution packages created in _dist/"
+"""
+
+[tasks.checksum]
+description = "Generate SHA256 checksums for dist files"
+run = """
+#!/usr/bin/env bash
+set -e
+
+for f in _dist/*.{gz,zip} 2>/dev/null; do
+  if [ -f "$f" ]; then
+    shasum -a 256 "$f" | sed 's/_dist\\///' > "${f}.sha256sum"
+    shasum -a 256 "$f" | awk '{print $1}' > "${f}.sha256"
+  fi
+done
+echo "Checksums generated"
+"""
+
+[tasks.dist-complete]
+description = "Create dist packages with checksums"
+depends = ["dist", "checksum"]
+
+[tasks.clean]
+description = "Remove build artifacts"
+run = "rm -rf bin/ _dist/"
+
+[tasks.proto]
+description = "Generate protobuf code"
+run = "protoc -I=. --go_out=. ./internal/pkg/state/store/*.proto"
+
+[tasks.lexer-gen]
+description = "Generate lexer code from types.yaml"
+run = "cd pkg/parser/lexer/gen && go run gen_main.go"
+
+[tasks.dependencies]
+description = "Install required development tools"
+run = """
+go install github.com/go-critic/go-critic/cmd/gocritic@latest
+go install github.com/fzipp/gocyclo/cmd/gocyclo@latest
+go install golang.org/x/tools/cmd/goimports@latest
+"""
+
+[tasks.info]
+description = "Display version and git information"
+run = """
+#!/usr/bin/env bash
+GIT_COMMIT=$(git rev-parse HEAD)
+GIT_SHA=$(git rev-parse --short HEAD)
+GIT_TAG=$(git describe --tags --abbrev=0 --exact-match 2>/dev/null || echo "none")
+if [ -n "$(git status --porcelain)" ]; then
+  GIT_DIRTY="dirty"
+else
+  GIT_DIRTY="clean"
+fi
+
+echo "Version:           ${VERSION:-dev}"
+echo "Git Tag:           $GIT_TAG"
+echo "Git Commit:        $GIT_COMMIT"
+echo "Git Tree State:    $GIT_DIRTY"
+"""
+
+[tasks.changelog]
+description = "Generate changelog with git-chglog"
+run = "git-chglog -o CHANGELOG.md"
