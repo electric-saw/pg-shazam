@@ -9,6 +9,7 @@ import (
 	"github.com/electric-saw/pg-shazam/internal/pkg/backend"
 	"github.com/electric-saw/pg-shazam/internal/pkg/definitions"
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
+	"github.com/electric-saw/pg-shazam/internal/pkg/raft"
 	"github.com/electric-saw/pg-shazam/internal/pkg/state"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -18,6 +19,7 @@ type CancellationManager struct {
 	mu              sync.RWMutex
 	activeQueries   map[uint32]*ActiveQuery
 	stateStore      state.StateStore
+	coordinator     *raft.ProxyCoordinator
 	cleanupInterval time.Duration
 	queryTimeout    time.Duration
 	stopChan        chan struct{}
@@ -53,6 +55,12 @@ func NewCancellationManager(stateStore state.StateStore) *CancellationManager {
 	go cm.cleanupRoutine()
 
 	return cm
+}
+
+// SetCoordinator enables cross-proxy cancellation: when a query is not
+// registered on this node, the cancel request is forwarded to peer proxies.
+func (cm *CancellationManager) SetCoordinator(coordinator *raft.ProxyCoordinator) {
+	cm.coordinator = coordinator
 }
 
 // RegisterQuery registers a new active query
@@ -128,21 +136,26 @@ func (cm *CancellationManager) CancelQuery(processID, secretKey uint32) error {
 	cm.mu.RUnlock()
 
 	if !exists {
-		// Try to load from persistent state for cross-proxy cancellation
+		// Try to load from persistent state
 		session, err := cm.stateStore.GetSession(processID)
-		if err != nil {
-			log.Warnf("Query not found for cancellation: PID=%d", processID)
-			return err
+		if err == nil {
+			// Verify secret key
+			if session.Secret != secretKey {
+				log.Warnf("Invalid secret key for cancellation: PID=%d", processID)
+				return ErrInvalidSecretKey
+			}
+
+			// Use state store cancellation mechanism
+			return cm.stateStore.CancelQuery(session)
 		}
 
-		// Verify secret key
-		if session.Secret != secretKey {
-			log.Warnf("Invalid secret key for cancellation: PID=%d", processID)
-			return ErrInvalidSecretKey
+		// Not registered here: try every other proxy in the cluster
+		if cm.coordinator != nil && cm.coordinator.BroadcastCancel(processID, secretKey) {
+			return nil
 		}
 
-		// Use state store cancellation mechanism
-		return cm.stateStore.CancelQuery(session)
+		log.Warnf("Query not found for cancellation: PID=%d", processID)
+		return err
 	}
 
 	// Verify secret key

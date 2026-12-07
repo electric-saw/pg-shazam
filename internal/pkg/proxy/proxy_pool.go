@@ -8,12 +8,14 @@ import (
 	"sync/atomic"
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/backend"
+	"github.com/electric-saw/pg-shazam/internal/pkg/raft"
 
 	"github.com/jackc/puddle"
 )
 
 type ProxyPool struct {
 	shazam            *backend.Shazam
+	coordinator       *raft.ProxyCoordinator
 	pool              *puddle.Pool
 	activeConnections int64
 	totalConnections  int64
@@ -21,10 +23,11 @@ type ProxyPool struct {
 	proxies           map[*Proxy]bool
 }
 
-func NewProxyPool(shazam *backend.Shazam) *ProxyPool {
+func NewProxyPool(shazam *backend.Shazam, coordinator *raft.ProxyCoordinator) *ProxyPool {
 	p := &ProxyPool{
-		shazam:  shazam,
-		proxies: make(map[*Proxy]bool),
+		shazam:      shazam,
+		coordinator: coordinator,
+		proxies:     make(map[*Proxy]bool),
 	}
 
 	p.pool = puddle.NewPool(p.createProxy, p.destroyProxy, shazam.Cfg.Pool.MaxConns)
@@ -61,7 +64,7 @@ func (p *ProxyPool) AddJob(conn net.Conn) error {
 }
 
 func (p *ProxyPool) createProxy(ctx context.Context) (interface{}, error) {
-	proxy := NewProxy(ctx, p.shazam)
+	proxy := NewProxy(ctx, p.shazam, p.coordinator)
 
 	// Track proxy instance
 	p.mu.Lock()

@@ -41,7 +41,7 @@ func TestProxyPoolCreation(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	if pool == nil {
 		t.Fatal("NewProxyPool returned nil")
 	}
@@ -66,7 +66,7 @@ func TestProxyPoolAddJob(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	defer pool.Shutdown()
 
 	// Create mock connection
@@ -99,7 +99,7 @@ func TestProxyPoolConcurrentJobs(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	defer pool.Shutdown()
 
 	var wg sync.WaitGroup
@@ -133,7 +133,7 @@ func TestProxyPoolGetStats(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	defer pool.Shutdown()
 
 	stats := pool.GetPoolStats()
@@ -168,7 +168,7 @@ func TestProxyPoolCancelQuery(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	defer pool.Shutdown()
 
 	// Try to cancel a non-existent query
@@ -187,7 +187,7 @@ func TestProxyPoolShutdown(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 
 	// Shutdown should not panic
 	pool.Shutdown()
@@ -209,7 +209,7 @@ func TestProxyPoolMetrics(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	defer pool.Shutdown()
 
 	initialActive := pool.GetActiveConnections()
@@ -242,7 +242,7 @@ func BenchmarkProxyPoolAddJob(b *testing.B) {
 		b.Skip("Skipping benchmark: could not create mock Shazam")
 	}
 
-	pool := NewProxyPool(shazam)
+	pool := NewProxyPool(shazam, nil)
 	defer pool.Shutdown()
 
 	b.ResetTimer()
@@ -264,7 +264,7 @@ func TestProxyCreation(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	proxy := NewProxy(ctx, shazam)
+	proxy := NewProxy(ctx, shazam, nil)
 	if proxy == nil {
 		t.Fatal("NewProxy returned nil")
 	}
@@ -291,7 +291,7 @@ func TestProxyCancelQuery(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	proxy := NewProxy(ctx, shazam)
+	proxy := NewProxy(ctx, shazam, nil)
 	defer proxy.Close()
 
 	// Try to cancel non-existent query
@@ -311,7 +311,7 @@ func TestProxyGetQueryStats(t *testing.T) {
 		t.Skip("Skipping test: could not create mock Shazam")
 	}
 
-	proxy := NewProxy(ctx, shazam)
+	proxy := NewProxy(ctx, shazam, nil)
 	defer proxy.Close()
 
 	stats := proxy.GetQueryStats()

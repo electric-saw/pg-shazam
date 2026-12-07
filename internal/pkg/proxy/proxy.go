@@ -9,6 +9,7 @@ import (
 	"github.com/electric-saw/pg-shazam/internal/pkg/definitions"
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
 	"github.com/electric-saw/pg-shazam/internal/pkg/metrics"
+	"github.com/electric-saw/pg-shazam/internal/pkg/raft"
 	"github.com/electric-saw/pg-shazam/internal/pkg/reliability"
 	"github.com/electric-saw/pg-shazam/internal/pkg/state"
 	"github.com/electric-saw/pg-shazam/internal/pkg/tracing"
@@ -19,6 +20,7 @@ type Proxy struct {
 	ctx                 context.Context
 	stateStore          state.StateStore
 	shazam              *backend.Shazam
+	coordinator         *raft.ProxyCoordinator
 	cancellationMgr     *CancellationManager
 	activeConn          *backend.Conn
 	connectionRateLimit *reliability.RateLimiter          // Global connection rate limiting
@@ -27,7 +29,7 @@ type Proxy struct {
 	statementTimeout    time.Duration                     // Per-query statement timeout (0 = disabled)
 }
 
-func NewProxy(ctx context.Context, shazam *backend.Shazam) *Proxy {
+func NewProxy(ctx context.Context, shazam *backend.Shazam, coordinator *raft.ProxyCoordinator) *Proxy {
 	stateStore := shazam.GetStateManager()
 
 	// Initialize rate limiters if enabled
@@ -89,11 +91,17 @@ func NewProxy(ctx context.Context, shazam *backend.Shazam) *Proxy {
 		}
 	}
 
+	cancellationMgr := NewCancellationManager(stateStore)
+	if coordinator != nil {
+		cancellationMgr.SetCoordinator(coordinator)
+	}
+
 	return &Proxy{
 		ctx:                 ctx,
 		shazam:              shazam,
 		stateStore:          stateStore,
-		cancellationMgr:     NewCancellationManager(stateStore),
+		coordinator:         coordinator,
+		cancellationMgr:     cancellationMgr,
 		connectionRateLimit: connectionRateLimit,
 		queryRateLimit:      queryRateLimit,
 		parserCache:         parserCache,

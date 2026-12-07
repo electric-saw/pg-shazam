@@ -56,11 +56,17 @@ func NewAPI(configFile string) (*Api, error) {
 			return nil, fmt.Errorf("Failed to create proxy coordinator: %w", err)
 		}
 
+		// Compute the raft API address (used for peer-to-peer forwarding)
+		raftAPIAddress := conf.Raft.APIAddress
+		if raftAPIAddress == "" {
+			raftAPIAddress = fmt.Sprintf("%s:8080", extractHost(conf.ListenAddress))
+		}
+
 		// Create Raft API
 		raftAPI = raft.NewCoordinatorAPI(coordinator)
 
-		// Register this proxy instance
-		if err := coordinator.RegisterProxy(conf.NodeID, conf.ListenAddress); err != nil {
+		// Register this proxy instance (with its own API address for forwarding)
+		if err := coordinator.RegisterProxy(conf.NodeID, conf.ListenAddress, raftAPIAddress); err != nil {
 			log.Warnf("Failed to register proxy on startup: %v", err)
 		}
 
@@ -75,6 +81,12 @@ func NewAPI(configFile string) (*Api, error) {
 			}
 		})
 
+		// Wire cross-proxy query cancellation into the Raft coordinator API
+		cancellationMgr := proxy.NewCancellationManager(store)
+		raftAPI.SetCancelHandler(func(processID, secretKey uint32) bool {
+			return cancellationMgr.CancelQuery(processID, secretKey) == nil
+		})
+
 		log.Infof("Raft multi-proxy support enabled for node %s", conf.NodeID)
 	} else {
 		log.Infof("Raft multi-proxy support disabled")
@@ -83,7 +95,7 @@ func NewAPI(configFile string) (*Api, error) {
 	return &Api{
 		conf:        conf,
 		shazam:      shazam,
-		proxyPool:   proxy.NewProxyPool(shazam),
+		proxyPool:   proxy.NewProxyPool(shazam, coordinator),
 		coordinator: coordinator,
 		raftAPI:     raftAPI,
 	}, nil

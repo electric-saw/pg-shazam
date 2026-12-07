@@ -3,6 +3,7 @@ package raft
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -12,8 +13,9 @@ import (
 
 // CoordinatorAPI provides HTTP endpoints for the proxy coordinator
 type CoordinatorAPI struct {
-	coordinator *ProxyCoordinator
-	router      *gin.Engine
+	coordinator  *ProxyCoordinator
+	router       *gin.Engine
+	cancelHandler func(processID, secretKey uint32) bool
 }
 
 // NewCoordinatorAPI creates a new API instance
@@ -25,6 +27,12 @@ func NewCoordinatorAPI(coordinator *ProxyCoordinator) *CoordinatorAPI {
 
 	api.setupRoutes()
 	return api
+}
+
+// SetCancelHandler registers the local cancellation function used by the
+// /internal/cancel endpoint for cross-proxy query cancellation.
+func (api *CoordinatorAPI) SetCancelHandler(h func(processID, secretKey uint32) bool) {
+	api.cancelHandler = h
 }
 
 // setupRoutes configures the HTTP routes
@@ -75,6 +83,9 @@ func (api *CoordinatorAPI) setupRoutes() {
 		queries.GET("/stats", api.getQueryStats)
 		queries.POST("/cancel", api.cancelQuery)
 	}
+
+	// Internal proxy-to-proxy forwarding
+	api.router.POST("/internal/apply", api.applyCommand)
 }
 
 // Request/Response types
@@ -85,8 +96,9 @@ type JoinRequest struct {
 }
 
 type RegisterProxyRequest struct {
-	ProxyID string `json:"proxy_id" binding:"required"`
-	Address string `json:"address" binding:"required"`
+	ProxyID    string `json:"proxy_id" binding:"required"`
+	Address    string `json:"address" binding:"required"`
+	APIAddress string `json:"api_address"`
 }
 
 type UpdateLoadRequest struct {
@@ -251,7 +263,7 @@ func (api *CoordinatorAPI) registerProxy(c *gin.Context) {
 		return
 	}
 
-	if err := api.coordinator.RegisterProxy(req.ProxyID, req.Address); err != nil {
+	if err := api.coordinator.RegisterProxy(req.ProxyID, req.Address, req.APIAddress); err != nil {
 		c.JSON(http.StatusInternalServerError, APIResponse{
 			Success: false,
 			Error:   fmt.Sprintf("Failed to register proxy: %v", err),
@@ -623,7 +635,8 @@ func (api *CoordinatorAPI) getQueryStats(c *gin.Context) {
 	})
 }
 
-// Cancel a query
+// Cancel a query locally. Used for cross-proxy cancellation: a proxy that
+// does not own the query returns 404 and the requester tries the next peer.
 func (api *CoordinatorAPI) cancelQuery(c *gin.Context) {
 	var req CancelQueryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -634,13 +647,41 @@ func (api *CoordinatorAPI) cancelQuery(c *gin.Context) {
 		return
 	}
 
-	// This would need to be implemented to send cancellation to the appropriate proxy
-	// For now, return a placeholder response
+	if api.cancelHandler == nil || !api.cancelHandler(req.ProcessID, req.SecretKey) {
+		c.JSON(http.StatusNotFound, APIResponse{
+			Success: false,
+			Error:   "query not found on this node",
+		})
+		return
+	}
+
 	c.JSON(http.StatusOK, APIResponse{
 		Success: true,
 		Data: map[string]interface{}{
-			"message":    "Query cancellation requested",
+			"message":    "Query cancelled",
 			"process_id": req.ProcessID,
 		},
 	})
+}
+
+// applyCommand applies a raw Raft command forwarded from a follower proxy.
+func (api *CoordinatorAPI) applyCommand(c *gin.Context) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, APIResponse{
+			Success: false,
+			Error:   fmt.Sprintf("Invalid request body: %v", err),
+		})
+		return
+	}
+
+	if err := api.coordinator.ApplyRawCommand(body); err != nil {
+		c.JSON(http.StatusInternalServerError, APIResponse{
+			Success: false,
+			Error:   err.Error(),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, APIResponse{Success: true})
 }

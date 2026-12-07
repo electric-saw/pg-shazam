@@ -11,6 +11,9 @@ Todo:
 -   ~~Distributed kv state~~ (done: HashSet replicado via raft — SetKV/DeleteKV no FSM, hook espelha no store local)
 -   ~~Separar error e fatal~~ (done: QueryError → proto3 ErrorResponse; fatal closes connection)
 -   ~~Tratar erro de timeout com o pg~~ (done: pool.queryTimeout, cancels query and reports 57014)
+-   ~~Forward de writes KV de follower para o leader~~ (done: /internal/apply via raft, SetKV/DeleteKV forwardem quando não são leader)
+-   ~~Cross-proxy query cancellation~~ (done: cancelHandler ligado ao stateStore, CancellationManager faz broadcast quando a query não está registrada)
+-   ~~Injetar coordinator real no handleDDLOperation~~ (done: NewProxy/NewProxyPool recebem coordinator; DDL lock via Raft quando disponível)
 
 https://github.com/mackerelio/go-osstat
 

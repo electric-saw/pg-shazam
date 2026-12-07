@@ -1,11 +1,15 @@
 package raft
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,11 +37,12 @@ type ProxyCoordinator struct {
 
 // ProxyPeer represents a proxy peer in the cluster
 type ProxyPeer struct {
-	ID       string    `json:"id"`
-	Address  string    `json:"address"`
-	Status   string    `json:"status"` // active, inactive, failed
-	Load     int       `json:"load"`   // current connection count
-	LastSeen time.Time `json:"last_seen"`
+	ID         string    `json:"id"`
+	Address    string    `json:"address"`
+	APIAddress string    `json:"api_address,omitempty"` // HTTP API address used for proxy-to-proxy forwarding
+	Status     string    `json:"status"`                // active, inactive, failed
+	Load       int       `json:"load"`                  // current connection count
+	LastSeen   time.Time `json:"last_seen"`
 }
 
 // ProxyEvent represents events in the proxy cluster
@@ -172,7 +177,7 @@ func (pc *ProxyCoordinator) shouldBootstrap() bool {
 }
 
 // RegisterProxy registers a new proxy in the cluster
-func (pc *ProxyCoordinator) RegisterProxy(proxyID, address string) error {
+func (pc *ProxyCoordinator) RegisterProxy(proxyID, address, apiAddress string) error {
 	if pc.raft.State() != raft.Leader {
 		return fmt.Errorf("not the leader")
 	}
@@ -180,11 +185,12 @@ func (pc *ProxyCoordinator) RegisterProxy(proxyID, address string) error {
 	command := map[string]interface{}{
 		"type": CommandRegisterProxy,
 		"data": ProxyPeer{
-			ID:       proxyID,
-			Address:  address,
-			Status:   "active",
-			Load:     0,
-			LastSeen: time.Now(),
+			ID:         proxyID,
+			Address:    address,
+			APIAddress: apiAddress,
+			Status:     "active",
+			Load:       0,
+			LastSeen:   time.Now(),
 		},
 	}
 
@@ -221,9 +227,9 @@ func (pc *ProxyCoordinator) UnregisterProxy(proxyID string) error {
 func (pc *ProxyCoordinator) UpdateLoad(proxyID string, load int) error {
 	if pc.raft.State() != raft.Leader {
 		// Forward to leader if not leader
-		return pc.forwardToLeader("update_load", map[string]interface{}{
-			"proxy_id": proxyID,
-			"load":     load,
+		return pc.forwardToLeader(CommandUpdateLoad, map[string]interface{}{
+			"id":   proxyID,
+			"load": load,
 		})
 	}
 
@@ -292,11 +298,14 @@ func (pc *ProxyCoordinator) UnlockDDL(operation string) error {
 }
 
 // SetKV replicates a KV entry to all proxies in the cluster. Only the
-// leader can apply; callers on followers get an error and should retry
-// against the leader or fall back to a local-only write.
+// leader can apply; on a follower the command is forwarded to the leader's
+// HTTP API and applied through the Raft log.
 func (pc *ProxyCoordinator) SetKV(key string, value []byte) error {
 	if pc.raft.State() != raft.Leader {
-		return fmt.Errorf("not the leader")
+		return pc.forwardToLeader(CommandSetKV, map[string]interface{}{
+			"key":   key,
+			"value": value,
+		})
 	}
 
 	command := map[string]interface{}{
@@ -316,10 +325,11 @@ func (pc *ProxyCoordinator) SetKV(key string, value []byte) error {
 	return future.Error()
 }
 
-// DeleteKV removes a replicated KV entry from all proxies.
+// DeleteKV removes a replicated KV entry from all proxies. On a follower
+// the command is forwarded to the leader's HTTP API.
 func (pc *ProxyCoordinator) DeleteKV(key string) error {
 	if pc.raft.State() != raft.Leader {
-		return fmt.Errorf("not the leader")
+		return pc.forwardToLeader(CommandDeleteKV, map[string]string{"key": key})
 	}
 
 	command := map[string]interface{}{
@@ -516,17 +526,91 @@ func (pc *ProxyCoordinator) reportLoad() {
 	}
 }
 
-// forwardToLeader forwards a command to the current leader
+// forwardToLeader forwards a Raft command to the current leader over its
+// HTTP API, which applies it through the Raft log (/internal/apply).
 func (pc *ProxyCoordinator) forwardToLeader(command string, data interface{}) error {
-	leaderAddr := pc.GetLeaderAddress()
-	if leaderAddr == "" {
+	leaderID := string(pc.raft.Leader())
+	if leaderID == "" {
 		return fmt.Errorf("no leader available")
 	}
 
-	// Implementation would make HTTP call to leader
-	// This is a placeholder for the actual implementation
-	log.Debugf("Forwarding command %s to leader %s", command, leaderAddr)
+	pc.mu.RLock()
+	peer, ok := pc.peers[leaderID]
+	pc.mu.RUnlock()
+
+	if !ok || peer.APIAddress == "" {
+		return fmt.Errorf("leader %s has no API address registered", leaderID)
+	}
+
+	cmd, err := json.Marshal(Command{Type: command, Data: data})
+	if err != nil {
+		return err
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post("http://"+peer.APIAddress+"/internal/apply", "application/json", bytes.NewReader(cmd))
+	if err != nil {
+		return fmt.Errorf("forward command %s to leader %s: %w", command, leaderID, err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("forward command %s to leader %s: %s", command, leaderID, strings.TrimSpace(string(body)))
+	}
+
+	log.Debugf("Forwarded command %s to leader %s", command, leaderID)
 	return nil
+}
+
+// ApplyRawCommand applies an already-encoded Raft command on this node. It
+// requires leadership and is used by the leader's HTTP API to apply commands
+// forwarded from followers.
+func (pc *ProxyCoordinator) ApplyRawCommand(data []byte) error {
+	if pc.raft.State() != raft.Leader {
+		return fmt.Errorf("not the leader")
+	}
+	return pc.raft.Apply(data, 5*time.Second).Error()
+}
+
+// BroadcastCancel forwards a query cancellation to every peer proxy over its
+// HTTP API (/queries/cancel). It returns true when at least one peer
+// cancelled the query. Used for cross-proxy cancellation when the query is
+// not registered on this node.
+func (pc *ProxyCoordinator) BroadcastCancel(processID, secretKey uint32) bool {
+	pc.mu.RLock()
+	var apiAddresses []string
+	for id, peer := range pc.peers {
+		if id != pc.nodeID && peer.APIAddress != "" {
+			apiAddresses = append(apiAddresses, peer.APIAddress)
+		}
+	}
+	pc.mu.RUnlock()
+
+	if len(apiAddresses) == 0 {
+		return false
+	}
+
+	body, err := json.Marshal(CancelQueryRequest{ProcessID: processID, SecretKey: secretKey})
+	if err != nil {
+		return false
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	for _, addr := range apiAddresses {
+		resp, err := client.Post("http://"+addr+"/queries/cancel", "application/json", bytes.NewReader(body))
+		if err != nil {
+			log.Warnf("Cross-proxy cancel to %s failed: %v", addr, err)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			log.Infof("Query %d cancelled via peer proxy %s", processID, addr)
+			return true
+		}
+	}
+
+	return false
 }
 
 // Stats returns statistics about the Raft cluster

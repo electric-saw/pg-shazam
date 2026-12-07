@@ -115,6 +115,9 @@ func (f *ProxyFSM) applyRegisterProxy(data interface{}) interface{} {
 	if existingProxy, exists := f.proxies[proxyData.ID]; exists {
 		log.Warnf("Proxy %s already registered, updating", proxyData.ID)
 		existingProxy.Address = proxyData.Address
+		if proxyData.APIAddress != "" {
+			existingProxy.APIAddress = proxyData.APIAddress
+		}
 		existingProxy.Status = "active"
 		existingProxy.LastSeen = time.Now()
 	} else {
@@ -502,11 +505,12 @@ func (f *ProxyFSM) updateCoordinatorPeers() {
 	f.coordinator.peers = make(map[string]*ProxyPeer)
 	for k, v := range f.proxies {
 		f.coordinator.peers[k] = &ProxyPeer{
-			ID:       v.ID,
-			Address:  v.Address,
-			Status:   v.Status,
-			Load:     v.Load,
-			LastSeen: v.LastSeen,
+			ID:         v.ID,
+			Address:    v.Address,
+			APIAddress: v.APIAddress,
+			Status:     v.Status,
+			Load:       v.Load,
+			LastSeen:   v.LastSeen,
 		}
 	}
 }
@@ -550,6 +554,10 @@ func (f *ProxyFSM) parseProxyPeer(data interface{}) (*ProxyPeer, error) {
 		peer.Load = load
 	} else {
 		peer.Load = 0 // Default load
+	}
+
+	if apiAddress, ok := dataMap["api_address"].(string); ok {
+		peer.APIAddress = apiAddress
 	}
 
 	return peer, nil

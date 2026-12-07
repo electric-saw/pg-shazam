@@ -11,7 +11,6 @@ import (
 	"github.com/electric-saw/pg-shazam/internal/pkg/definitions"
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
 	"github.com/electric-saw/pg-shazam/internal/pkg/metrics"
-	"github.com/electric-saw/pg-shazam/internal/pkg/raft"
 	"github.com/electric-saw/pg-shazam/internal/pkg/reliability"
 	"github.com/electric-saw/pg-shazam/internal/pkg/state"
 	"github.com/electric-saw/pg-shazam/internal/pkg/tracing"
@@ -314,10 +313,7 @@ func (p *Proxy) redirectMessage(ctx context.Context, client *definitions.Fronten
 
 // handleDDLOperation handles DDL operations with Raft coordination
 func (p *Proxy) handleDDLOperation(client *definitions.FrontendClient, qry *parser.Query, queryString string) error {
-	// Get proxy coordinator if available
-	var coordinator *raft.ProxyCoordinator
-	// In a full implementation, this would be injected into the proxy
-	// For now, we'll proceed without Raft coordination if not available
+	coordinator := p.coordinator
 
 	ddlOperationKey := qry.TableName
 	if ddlOperationKey == "" {
