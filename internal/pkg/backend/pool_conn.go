@@ -101,6 +101,11 @@ func (c *Conn) AssumeClient(ctx context.Context, client *definitions.FrontendCli
 	c.ReadNext()
 	for {
 		select {
+		case <-ctx.Done():
+			// Statement timeout: cancel the running query on the backend
+			// before reporting the error to the frontend.
+			_ = c.Cancel()
+			return ctx.Err()
 		case rawMsg := <-client.MsgChan: // From frontend
 			if log.IsLevel(log.TraceLevel) {
 				buf, err := json.Marshal(rawMsg)

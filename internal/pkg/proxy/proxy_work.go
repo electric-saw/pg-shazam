@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/backend"
@@ -31,7 +32,13 @@ func (p *Proxy) handleMessages(ctx context.Context, client *definitions.Frontend
 		default:
 			err := p.redirectMessage(ctx, client, msg)
 			if err != nil {
-				return err
+				if isFatal(err) {
+					// Fatal: connection state is no longer trustworthy, close it.
+					return err
+				}
+				// Non-fatal query error: report it to the frontend (proto3
+				// ErrorResponse) and keep serving this connection.
+				sendQueryError(client, err)
 			}
 			client.ReadNext()
 		}
@@ -53,7 +60,7 @@ func (p *Proxy) redirectMessage(ctx context.Context, client *definitions.Fronten
 				errMsg := &definitions.Error{
 					Err: reliability.ErrRateLimitExceeded,
 				}
-				return errMsg.Err
+				return QueryError(errMsg.Err)
 			}
 			metrics.RecordRateLimitAllowed("query")
 
@@ -103,7 +110,7 @@ func (p *Proxy) redirectMessage(ctx context.Context, client *definitions.Fronten
 			parseSpan.End()
 			metrics.RecordParseError()
 			log.Warnf("Fail on parse query %s: %s", msg.String, parseErr)
-			return parseErr
+			return QueryError(parseErr)
 		}
 
 		// Record parse duration
@@ -172,6 +179,9 @@ func (p *Proxy) redirectMessage(ctx context.Context, client *definitions.Fronten
 		}
 
 		execCtx, cancel := context.WithCancel(queryCtx)
+		if p.statementTimeout > 0 {
+			execCtx, cancel = context.WithTimeout(queryCtx, p.statementTimeout)
+		}
 		defer cancel()
 
 		if qry.DDLOperation {
@@ -277,6 +287,9 @@ func (p *Proxy) redirectMessage(ctx context.Context, client *definitions.Fronten
 				executeSpan.End()
 
 				if err != nil {
+					if errors.Is(err, context.DeadlineExceeded) {
+						return QueryError(err)
+					}
 					return err
 				}
 
@@ -424,6 +437,9 @@ func (p *Proxy) handleSelectOperation(client *definitions.FrontendClient, qry *p
 
 	err = conn.AssumeClient(ctx, client, msg)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return QueryError(err)
+		}
 		return err
 	}
 

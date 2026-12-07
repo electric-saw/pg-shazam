@@ -24,6 +24,7 @@ type Proxy struct {
 	connectionRateLimit *reliability.RateLimiter          // Global connection rate limiting
 	queryRateLimit      *reliability.PerClientRateLimiter // Per-client query rate limiting
 	parserCache         *parser.ParserCache                // Parser result cache
+	statementTimeout    time.Duration                     // Per-query statement timeout (0 = disabled)
 }
 
 func NewProxy(ctx context.Context, shazam *backend.Shazam) *Proxy {
@@ -79,6 +80,15 @@ func NewProxy(ctx context.Context, shazam *backend.Shazam) *Proxy {
 		log.Infof("[BufferPool] Buffer pooling enabled: 3 pool sizes (4KB, 64KB, 1MB)")
 	}
 
+	// Per-query statement timeout
+	var statementTimeout time.Duration
+	if shazam.Cfg.Pool != nil {
+		statementTimeout = shazam.Cfg.Pool.QueryTimeoutDuration()
+		if statementTimeout > 0 {
+			log.Infof("[Timeout] Statement timeout enabled: %s", statementTimeout)
+		}
+	}
+
 	return &Proxy{
 		ctx:                 ctx,
 		shazam:              shazam,
@@ -87,6 +97,7 @@ func NewProxy(ctx context.Context, shazam *backend.Shazam) *Proxy {
 		connectionRateLimit: connectionRateLimit,
 		queryRateLimit:      queryRateLimit,
 		parserCache:         parserCache,
+		statementTimeout:    statementTimeout,
 	}
 }
 

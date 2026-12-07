@@ -34,6 +34,10 @@ type Pool struct {
 
 	// WarmUpROConns is the number of RO connections to pre-establish during warmup
 	WarmUpROConns int `yaml:"warmUpROConns"`
+
+	// QueryTimeout is the per-query statement timeout applied by the proxy
+	// (Go duration string, e.g. "30s"). "0" disables it.
+	QueryTimeout string `yaml:"queryTimeout"`
 }
 
 func NewPoolConfig() *Pool {
@@ -64,4 +68,17 @@ func (p *Pool) EnsureParams(conf *pgxpool.Config) {
 	conf.MaxConnIdleTime = parseDurationDef(p.MaxConnIdleTime, 20*time.Minute)
 	conf.MaxConns = p.MaxConns
 	conf.HealthCheckPeriod = parseDurationDef(p.HealthCheckPeriod, 20*time.Second)
+}
+
+// QueryTimeoutDuration parses QueryTimeout; empty or invalid means disabled (0).
+func (p *Pool) QueryTimeoutDuration() time.Duration {
+	if p.QueryTimeout == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(p.QueryTimeout)
+	if err != nil {
+		log.Warnf("Invalid pool.queryTimeout %q: %s (statement timeout disabled)", p.QueryTimeout, err.Error())
+		return 0
+	}
+	return d
 }

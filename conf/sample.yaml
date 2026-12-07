@@ -25,6 +25,7 @@ pool:
   maxconns: 500
   healthcheckperiod: 20s
   lazyconnect: true
+  queryTimeout: 0 # per-query statement timeout (e.g. "30s"); 0 disables it
 
 sync:
   address: 0.0.0.0:5333
