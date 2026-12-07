@@ -5,7 +5,7 @@ import (
 	"sort"
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
-	"github.com/electric-saw/pg-shazam/internal/pkg/parser"
+	"github.com/electric-saw/pg-shazam/pkg/parser"
 
 	"github.com/cespare/xxhash/v2"
 )

@@ -30,3 +30,7 @@ __debug_bin
 # End of https://www.toptal.com/developers/gitignore/api/go
 
 .env
+
+# Mise
+.mise.local.toml
+.mise/

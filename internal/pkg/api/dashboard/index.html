@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PG-Shazam Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            padding: 20px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #1e293b;
+            border-radius: 8px;
+        }
+
+        .header h1 {
+            font-size: 28px;
+            color: #60a5fa;
+        }
+
+        .status {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .status-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #10b981;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .card {
+            background: #1e293b;
+            border-radius: 8px;
+            padding: 20px;
+            border: 1px solid #334155;
+        }
+
+        .card h2 {
+            font-size: 16px;
+            color: #94a3b8;
+            margin-bottom: 15px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .metric {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 0;
+            border-bottom: 1px solid #334155;
+        }
+
+        .metric:last-child {
+            border-bottom: none;
+        }
+
+        .metric-value {
+            font-size: 24px;
+            font-weight: 600;
+            color: #60a5fa;
+        }
+
+        .metric-label {
+            color: #94a3b8;
+            font-size: 14px;
+        }
+
+        .clusters {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 15px;
+        }
+
+        .cluster-card {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 15px;
+        }
+
+        .cluster-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .cluster-name {
+            font-weight: 600;
+            color: #f1f5f9;
+        }
+
+        .cluster-status {
+            padding: 3px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-healthy {
+            background: #10b981;
+            color: #f0fdf4;
+        }
+
+        .cluster-stat {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 0;
+            font-size: 13px;
+        }
+
+        .cluster-stat-label {
+            color: #94a3b8;
+        }
+
+        .cluster-stat-value {
+            color: #e2e8f0;
+            font-weight: 500;
+        }
+
+        .chart-container {
+            background: #0f172a;
+            border-radius: 6px;
+            padding: 15px;
+            height: 200px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-around;
+        }
+
+        .bar {
+            background: #60a5fa;
+            width: 40px;
+            border-radius: 4px 4px 0 0;
+            position: relative;
+            transition: height 0.3s ease;
+        }
+
+        .bar-label {
+            position: absolute;
+            bottom: -20px;
+            width: 100%;
+            text-align: center;
+            font-size: 11px;
+            color: #94a3b8;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #64748b;
+        }
+
+        .refresh-btn {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .refresh-btn:hover {
+            background: #2563eb;
+        }
+
+        .error {
+            background: #991b1b;
+            color: #fecaca;
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>⚡ PG-Shazam Dashboard</h1>
+        <div class="status">
+            <div class="status-dot"></div>
+            <span>Connected</span>
+            <button class="refresh-btn" onclick="loadMetrics()">Refresh</button>
+        </div>
+    </div>
+
+    <div id="error-container"></div>
+    <div id="loading" class="loading">Loading metrics...</div>
+    <div id="dashboard" style="display: none;">
+        <div class="grid">
+            <div class="card">
+                <h2>Proxy Stats</h2>
+                <div class="metric">
+                    <span class="metric-label">Active Connections</span>
+                    <span class="metric-value" id="active-connections">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Total Queries</span>
+                    <span class="metric-value" id="total-queries">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Queries/Second</span>
+                    <span class="metric-value" id="qps">0</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Sharding Stats</h2>
+                <div class="metric">
+                    <span class="metric-label">Virtual Nodes</span>
+                    <span class="metric-value" id="vnodes">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Clusters</span>
+                    <span class="metric-value" id="cluster-count">0</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Performance</h2>
+                <div class="metric">
+                    <span class="metric-label">Avg Latency</span>
+                    <span class="metric-value" id="avg-latency">0ms</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Error Rate</span>
+                    <span class="metric-value" id="error-rate">0%</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" style="margin-bottom: 20px;">
+            <h2>Query Distribution</h2>
+            <div class="chart-container" id="query-chart"></div>
+        </div>
+
+        <div class="card">
+            <h2>Clusters</h2>
+            <div class="clusters" id="clusters"></div>
+        </div>
+    </div>
+
+    <script>
+        let metricsInterval;
+
+        async function loadMetrics() {
+            try {
+                const response = await fetch('/api/dashboard/metrics');
+                if (!response.ok) throw new Error('Failed to fetch metrics');
+
+                const data = await response.json();
+                updateDashboard(data);
+
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('dashboard').style.display = 'block';
+                document.getElementById('error-container').innerHTML = '';
+            } catch (error) {
+                console.error('Error loading metrics:', error);
+                document.getElementById('error-container').innerHTML = `
+                    <div class="error">Failed to load metrics: ${error.message}</div>
+                `;
+            }
+        }
+
+        function updateDashboard(data) {
+            // Update proxy stats
+            document.getElementById('active-connections').textContent =
+                data.proxy_stats.active_connections || 0;
+            document.getElementById('total-queries').textContent =
+                (data.proxy_stats.total_queries || 0).toLocaleString();
+            document.getElementById('qps').textContent =
+                (data.proxy_stats.queries_per_second || 0).toFixed(2);
+
+            // Update sharding stats
+            document.getElementById('vnodes').textContent =
+                data.sharding_stats?.virtual_nodes_count || 0;
+            document.getElementById('cluster-count').textContent =
+                data.clusters?.length || 0;
+
+            // Update performance
+            document.getElementById('avg-latency').textContent =
+                `${(data.proxy_stats.avg_proxy_latency_ms || 0).toFixed(2)}ms`;
+            document.getElementById('error-rate').textContent =
+                `${((data.proxy_stats.error_rate || 0) * 100).toFixed(2)}%`;
+
+            // Update query distribution chart
+            updateQueryChart(data.sharding_stats?.query_count || {});
+
+            // Update clusters
+            updateClusters(data.clusters || []);
+        }
+
+        function updateQueryChart(queryCount) {
+            const chartContainer = document.getElementById('query-chart');
+            chartContainer.innerHTML = '';
+
+            const maxCount = Math.max(...Object.values(queryCount), 1);
+
+            Object.entries(queryCount).forEach(([clusterId, count]) => {
+                const height = (count / maxCount) * 150;
+                const bar = document.createElement('div');
+                bar.className = 'bar';
+                bar.style.height = height + 'px';
+                bar.innerHTML = `
+                    <div class="bar-label">C${clusterId}</div>
+                `;
+                bar.title = `Cluster ${clusterId}: ${count} queries`;
+                chartContainer.appendChild(bar);
+            });
+        }
+
+        function updateClusters(clusters) {
+            const clustersContainer = document.getElementById('clusters');
+            clustersContainer.innerHTML = '';
+
+            clusters.forEach(cluster => {
+                const card = document.createElement('div');
+                card.className = 'cluster-card';
+                card.innerHTML = `
+                    <div class="cluster-header">
+                        <span class="cluster-name">Cluster ${cluster.id}</span>
+                        <span class="cluster-status status-healthy">Healthy</span>
+                    </div>
+                    <div class="cluster-stat">
+                        <span class="cluster-stat-label">RW Host:</span>
+                        <span class="cluster-stat-value">${cluster.rw_host}</span>
+                    </div>
+                    <div class="cluster-stat">
+                        <span class="cluster-stat-label">RO Hosts:</span>
+                        <span class="cluster-stat-value">${cluster.ro_hosts?.length || 0}</span>
+                    </div>
+                    <div class="cluster-stat">
+                        <span class="cluster-stat-label">Queries:</span>
+                        <span class="cluster-stat-value">${(cluster.query_count || 0).toLocaleString()}</span>
+                    </div>
+                    <div class="cluster-stat">
+                        <span class="cluster-stat-label">Active Conns:</span>
+                        <span class="cluster-stat-value">${cluster.active_conns || 0}</span>
+                    </div>
+                `;
+                clustersContainer.appendChild(card);
+            });
+        }
+
+        // Load metrics initially
+        loadMetrics();
+
+        // Auto-refresh every 5 seconds
+        metricsInterval = setInterval(loadMetrics, 5000);
+    </script>
+</body>
+</html>

@@ -24,9 +24,11 @@ type stateServer struct {
 	server *badger.DB
 }
 
-func (s *stateServer) GetClient() StateStore {
+func (s *stateServer) GetClient(shazam ShazamDB) StateStore {
 	return &stateStore{
-		client: s.server,
+		client:        s.server,
+		activeSession: make(map[uint32]CancelSession),
+		shazam:        shazam,
 	}
 }
 

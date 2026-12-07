@@ -5,7 +5,7 @@ import (
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
 
-	"github.com/jackc/pgx/v4/pgxpool"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Pool struct {
@@ -25,6 +25,15 @@ type Pool struct {
 	// And connects to the server only when the pool starts to be used.
 	// The default is false.
 	LazyConnect bool
+
+	// WarmUpEnabled enables connection pool warming on startup
+	WarmUpEnabled bool `yaml:"warmUpEnabled"`
+
+	// WarmUpRWConns is the number of RW connections to pre-establish during warmup
+	WarmUpRWConns int `yaml:"warmUpRWConns"`
+
+	// WarmUpROConns is the number of RO connections to pre-establish during warmup
+	WarmUpROConns int `yaml:"warmUpROConns"`
 }
 
 func NewPoolConfig() *Pool {
@@ -34,6 +43,9 @@ func NewPoolConfig() *Pool {
 		MaxConns:          500,
 		HealthCheckPeriod: "20s",
 		LazyConnect:       true,
+		WarmUpEnabled:     false, // Disabled by default to maintain backward compatibility
+		WarmUpRWConns:     2,     // Warm up 2 RW connections by default
+		WarmUpROConns:     5,     // Warm up 5 RO connections by default
 	}
 }
 
@@ -52,5 +64,4 @@ func (p *Pool) EnsureParams(conf *pgxpool.Config) {
 	conf.MaxConnIdleTime = parseDurationDef(p.MaxConnIdleTime, 20*time.Minute)
 	conf.MaxConns = p.MaxConns
 	conf.HealthCheckPeriod = parseDurationDef(p.HealthCheckPeriod, 20*time.Second)
-	conf.LazyConnect = p.LazyConnect
 }

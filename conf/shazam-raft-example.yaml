@@ -1,0 +1,84 @@
+# Pg-Shazam Configuration with Raft Multi-Proxy Support
+address: "0.0.0.0:5432"
+nodeId: "proxy-node-1"
+
+# Raft configuration for multi-proxy coordination
+raft:
+  enabled: true
+  dataDir: "./raft-data"
+  bindAddress: "0.0.0.0:9090"
+  apiAddress: "0.0.0.0:8080"
+  bootstrap: true
+  peers:
+    - id: "proxy-node-1"
+      address: "0.0.0.0:9090"
+    - id: "proxy-node-2"
+      address: "192.168.1.101:9090"
+    - id: "proxy-node-3"
+      address: "192.168.1.102:9090"
+
+# Legacy etcd configuration (can be used alongside Raft)
+etcd:
+  initialCluster: "proxy-node-1=http://0.0.0.0:2380"
+
+# Database clusters configuration
+clusters:
+  - name: "primary-cluster"
+    servers:
+      - host: "localhost"
+        port: 5433
+        database: "postgres"
+        username: "postgres"
+        password: "password"
+        sslMode: "disable"
+        primary: true
+      - host: "localhost"
+        port: 5434
+        database: "postgres"
+        username: "postgres"
+        password: "password"
+        sslMode: "disable"
+        primary: false
+    shardColumns: ["id", "user_id"]
+
+  - name: "secondary-cluster"
+    servers:
+      - host: "localhost"
+        port: 5435
+        database: "postgres"
+        username: "postgres"
+        password: "password"
+        sslMode: "disable"
+        primary: true
+      - host: "localhost"
+        port: 5436
+        database: "postgres"
+        username: "postgres"
+        password: "password"
+        sslMode: "disable"
+        primary: false
+    shardColumns: ["tenant_id", "org_id"]
+
+# Health check configuration
+health:
+  timeout: "30s"
+  interval: "10s"
+
+# Connection pool configuration
+pool:
+  maxConns: 100
+  maxConnLifetime: "1h"
+  maxConnIdleTime: "30m"
+  healthCheckPeriod: "1m"
+
+# Replication settings
+replication:
+  enabled: true
+  lagThreshold: "100ms"
+  switchoverTimeout: "30s"
+
+# Synchronization settings
+sync:
+  enabled: true
+  interval: "5s"
+  timeout: "10s"

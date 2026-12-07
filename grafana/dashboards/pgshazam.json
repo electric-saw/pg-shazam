@@ -1,0 +1,314 @@
+{
+  "dashboard": {
+    "title": "PG-Shazam Metrics",
+    "description": "Comprehensive monitoring dashboard for PG-Shazam PostgreSQL proxy",
+    "tags": ["pgshazam", "postgres", "proxy"],
+    "timezone": "browser",
+    "schemaVersion": 27,
+    "refresh": "10s",
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "Query Rate (QPS)",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "rate(pgshazam_queries_total[1m])",
+            "legendFormat": "{{operation}} - {{table}}",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "ops", "label": "Queries/sec"},
+          {"format": "short"}
+        ]
+      },
+      {
+        "id": 2,
+        "title": "Query Latency Percentiles",
+        "type": "graph",
+        "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.50, rate(pgshazam_query_duration_seconds_bucket[5m]))",
+            "legendFormat": "P50",
+            "refId": "A"
+          },
+          {
+            "expr": "histogram_quantile(0.95, rate(pgshazam_query_duration_seconds_bucket[5m]))",
+            "legendFormat": "P95",
+            "refId": "B"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(pgshazam_query_duration_seconds_bucket[5m]))",
+            "legendFormat": "P99",
+            "refId": "C"
+          }
+        ],
+        "yaxes": [
+          {"format": "s", "label": "Duration"},
+          {"format": "short"}
+        ]
+      },
+      {
+        "id": 3,
+        "title": "Error Rate",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 8, "w": 12, "h": 7},
+        "targets": [
+          {
+            "expr": "rate(pgshazam_query_errors_total[5m])",
+            "legendFormat": "{{error_type}}",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "ops", "label": "Errors/sec"},
+          {"format": "short"}
+        ],
+        "alert": {
+          "name": "High Error Rate",
+          "conditions": [
+            {
+              "evaluator": {"type": "gt", "params": [0.05]},
+              "query": {"params": ["A", "5m", "now"]}
+            }
+          ]
+        }
+      },
+      {
+        "id": 4,
+        "title": "Pool Utilization by Cluster",
+        "type": "graph",
+        "gridPos": {"x": 12, "y": 8, "w": 12, "h": 7},
+        "targets": [
+          {
+            "expr": "pgshazam_pool_utilization_ratio",
+            "legendFormat": "Cluster {{cluster}} - {{pool_type}}",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "percentunit", "label": "Utilization", "max": 1, "min": 0},
+          {"format": "short"}
+        ],
+        "alert": {
+          "name": "High Pool Utilization",
+          "conditions": [
+            {
+              "evaluator": {"type": "gt", "params": [0.85]},
+              "query": {"params": ["A", "5m", "now"]}
+            }
+          ]
+        }
+      },
+      {
+        "id": 5,
+        "title": "Active Connections",
+        "type": "singlestat",
+        "gridPos": {"x": 0, "y": 15, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "pgshazam_active_connections",
+            "refId": "A"
+          }
+        ],
+        "format": "none",
+        "valueName": "current"
+      },
+      {
+        "id": 6,
+        "title": "Parse Duration (P95)",
+        "type": "singlestat",
+        "gridPos": {"x": 6, "y": 15, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(pgshazam_parse_duration_seconds_bucket[5m]))",
+            "refId": "A"
+          }
+        ],
+        "format": "s",
+        "valueName": "current"
+      },
+      {
+        "id": 7,
+        "title": "Routing Duration (P95)",
+        "type": "singlestat",
+        "gridPos": {"x": 12, "y": 15, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(pgshazam_routing_duration_seconds_bucket[5m]))",
+            "refId": "A"
+          }
+        ],
+        "format": "s",
+        "valueName": "current"
+      },
+      {
+        "id": 8,
+        "title": "Shard Key Miss Rate",
+        "type": "singlestat",
+        "gridPos": {"x": 18, "y": 15, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "rate(pgshazam_shard_key_misses_total[5m]) / rate(pgshazam_queries_total[5m])",
+            "refId": "A"
+          }
+        ],
+        "format": "percentunit",
+        "valueName": "current"
+      },
+      {
+        "id": 9,
+        "title": "Query Distribution by Cluster",
+        "type": "piechart",
+        "gridPos": {"x": 0, "y": 19, "w": 8, "h": 8},
+        "targets": [
+          {
+            "expr": "sum by (cluster_id) (rate(pgshazam_cluster_queries_total[5m]))",
+            "legendFormat": "Cluster {{cluster_id}}",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "id": 10,
+        "title": "Queries by Operation Type",
+        "type": "piechart",
+        "gridPos": {"x": 8, "y": 19, "w": 8, "h": 8},
+        "targets": [
+          {
+            "expr": "sum by (operation) (rate(pgshazam_queries_total[5m]))",
+            "legendFormat": "{{operation}}",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "title": "Pool Acquisition Duration",
+        "type": "graph",
+        "gridPos": {"x": 16, "y": 19, "w": 8, "h": 8},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(pgshazam_pool_acquire_duration_seconds_bucket[5m]))",
+            "legendFormat": "P95 - Cluster {{cluster}} {{pool_type}}",
+            "refId": "A"
+          }
+        ],
+        "yaxes": [
+          {"format": "s", "label": "Duration"},
+          {"format": "short"}
+        ]
+      },
+      {
+        "id": 12,
+        "title": "Connection Duration",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 27, "w": 12, "h": 7},
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(pgshazam_connection_duration_seconds_bucket[5m]))",
+            "legendFormat": "P95",
+            "refId": "A"
+          },
+          {
+            "expr": "histogram_quantile(0.99, rate(pgshazam_connection_duration_seconds_bucket[5m]))",
+            "legendFormat": "P99",
+            "refId": "B"
+          }
+        ],
+        "yaxes": [
+          {"format": "s", "label": "Duration"},
+          {"format": "short"}
+        ]
+      },
+      {
+        "id": 13,
+        "title": "Data Transfer Rate",
+        "type": "graph",
+        "gridPos": {"x": 12, "y": 27, "w": 12, "h": 7},
+        "targets": [
+          {
+            "expr": "rate(pgshazam_bytes_sent_total[1m])",
+            "legendFormat": "Sent",
+            "refId": "A"
+          },
+          {
+            "expr": "rate(pgshazam_bytes_received_total[1m])",
+            "legendFormat": "Received",
+            "refId": "B"
+          }
+        ],
+        "yaxes": [
+          {"format": "Bps", "label": "Bytes/sec"},
+          {"format": "short"}
+        ]
+      },
+      {
+        "id": 14,
+        "title": "Pool Connections (Active/Idle/Max)",
+        "type": "graph",
+        "gridPos": {"x": 0, "y": 34, "w": 24, "h": 7},
+        "targets": [
+          {
+            "expr": "pgshazam_pool_connections_active",
+            "legendFormat": "Active - Cluster {{cluster}} {{pool_type}}",
+            "refId": "A"
+          },
+          {
+            "expr": "pgshazam_pool_connections_idle",
+            "legendFormat": "Idle - Cluster {{cluster}} {{pool_type}}",
+            "refId": "B"
+          },
+          {
+            "expr": "pgshazam_pool_connections_max",
+            "legendFormat": "Max - Cluster {{cluster}} {{pool_type}}",
+            "refId": "C"
+          }
+        ],
+        "yaxes": [
+          {"format": "short", "label": "Connections"},
+          {"format": "short"}
+        ]
+      },
+      {
+        "id": 15,
+        "title": "Raft Leader Status",
+        "type": "singlestat",
+        "gridPos": {"x": 0, "y": 41, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "pgshazam_raft_is_leader",
+            "refId": "A"
+          }
+        ],
+        "format": "none",
+        "valueName": "current",
+        "valueMaps": [
+          {"value": "0", "text": "Follower"},
+          {"value": "1", "text": "Leader"}
+        ]
+      },
+      {
+        "id": 16,
+        "title": "Raft Peer Count",
+        "type": "singlestat",
+        "gridPos": {"x": 6, "y": 41, "w": 6, "h": 4},
+        "targets": [
+          {
+            "expr": "pgshazam_raft_peers",
+            "refId": "A"
+          }
+        ],
+        "format": "none",
+        "valueName": "current"
+      }
+    ]
+  }
+}

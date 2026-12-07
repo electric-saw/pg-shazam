@@ -20,8 +20,8 @@
             "type": "go",
             "request": "launch",
             "mode": "auto",
-            "program": "${workspaceFolder}/internal/pkg/parser/lexer/gen/search_gen.go",
-            "cwd": "${workspaceFolder}/internal/pkg/parser/lexer",
+            "program": "${workspaceFolder}/pkg/parser/lexer/gen/",
+            "cwd": "${workspaceFolder}/pkg/parser/lexer",
         }
     ]
 }

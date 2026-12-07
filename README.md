@@ -8,7 +8,7 @@ Todo:
 
 -   Adjust parser
 -   Ensure table state on shazam db in all pgs
--   Distribued kv state
+-   Distributed kv state
 -   Separar error e fatal e direcionar para o front o erro correto ou abortar a conexão com um fatal e msg de erro do proto3
 -   Tratar erro de timeout com o pg
 

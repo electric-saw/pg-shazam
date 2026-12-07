@@ -1,0 +1,285 @@
+# Prometheus Alert Rules for PG-Shazam
+# Load these rules in your prometheus.yml configuration:
+#   rule_files:
+#     - "alerts/pgshazam.yml"
+
+groups:
+  - name: pgshazam_query_performance
+    interval: 30s
+    rules:
+      # High error rate alert
+      - alert: HighQueryErrorRate
+        expr: rate(pgshazam_query_errors_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: query
+        annotations:
+          summary: "High query error rate detected"
+          description: "Query error rate is {{ $value | humanizePercentage }} (threshold: 5%) for operation {{$labels.operation}} on table {{$labels.table}}"
+
+      # Critical error rate alert
+      - alert: CriticalQueryErrorRate
+        expr: rate(pgshazam_query_errors_total[5m]) > 0.20
+        for: 2m
+        labels:
+          severity: critical
+          component: query
+        annotations:
+          summary: "Critical query error rate detected"
+          description: "Query error rate is {{ $value | humanizePercentage }} (threshold: 20%). Immediate attention required!"
+
+      # High query latency
+      - alert: HighQueryLatency
+        expr: histogram_quantile(0.95, rate(pgshazam_query_duration_seconds_bucket[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          component: query
+        annotations:
+          summary: "High P95 query latency detected"
+          description: "P95 query latency is {{ $value | humanizeDuration }} (threshold: 100ms) for cluster {{$labels.cluster}}"
+
+      # Very high query latency
+      - alert: VeryHighQueryLatency
+        expr: histogram_quantile(0.99, rate(pgshazam_query_duration_seconds_bucket[5m])) > 1.0
+        for: 5m
+        labels:
+          severity: critical
+          component: query
+        annotations:
+          summary: "Very high P99 query latency detected"
+          description: "P99 query latency is {{ $value | humanizeDuration }} (threshold: 1s). Performance severely degraded!"
+
+      # Slow parse operations
+      - alert: SlowQueryParsing
+        expr: histogram_quantile(0.95, rate(pgshazam_parse_duration_seconds_bucket[5m])) > 0.001
+        for: 10m
+        labels:
+          severity: info
+          component: parser
+        annotations:
+          summary: "Slow query parsing detected"
+          description: "P95 parse duration is {{ $value | humanizeDuration }} (threshold: 1ms). Parser may need optimization."
+
+  - name: pgshazam_connection_pool
+    interval: 30s
+    rules:
+      # High pool utilization
+      - alert: PoolHighUtilization
+        expr: pgshazam_pool_utilization_ratio > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          component: pool
+        annotations:
+          summary: "Connection pool high utilization"
+          description: "Pool utilization is {{ $value | humanizePercentage }} for cluster {{$labels.cluster}} {{$labels.pool_type}} (threshold: 85%)"
+
+      # Pool exhaustion
+      - alert: PoolExhaustion
+        expr: pgshazam_pool_utilization_ratio > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          component: pool
+        annotations:
+          summary: "Connection pool nearly exhausted"
+          description: "Pool utilization is {{ $value | humanizePercentage }} for cluster {{$labels.cluster}} {{$labels.pool_type}} (threshold: 95%). Risk of connection failures!"
+
+      # Slow pool acquisition
+      - alert: SlowPoolAcquisition
+        expr: histogram_quantile(0.95, rate(pgshazam_pool_acquire_duration_seconds_bucket[5m])) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+          component: pool
+        annotations:
+          summary: "Slow connection acquisition"
+          description: "P95 connection acquire time is {{ $value | humanizeDuration }} for cluster {{$labels.cluster}} {{$labels.pool_type}} (threshold: 1s)"
+
+      # Frequent empty pool acquires (pool exhaustion events)
+      - alert: FrequentPoolExhaustionEvents
+        expr: rate(pgshazam_pool_empty_acquire_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+          component: pool
+        annotations:
+          summary: "Frequent pool exhaustion events"
+          description: "Pool exhaustion rate is {{ $value }} events/sec for cluster {{$labels.cluster}} {{$labels.pool_type}}. Consider increasing pool size."
+
+  - name: pgshazam_proxy_health
+    interval: 30s
+    rules:
+      # Proxy instance down
+      - alert: ProxyInstanceDown
+        expr: up{job="pgshazam"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: proxy
+        annotations:
+          summary: "PG-Shazam proxy instance down"
+          description: "Instance {{$labels.instance}} is down. Service may be unavailable!"
+
+      # Too many active connections
+      - alert: TooManyActiveConnections
+        expr: pgshazam_active_connections > 1000
+        for: 5m
+        labels:
+          severity: warning
+          component: proxy
+        annotations:
+          summary: "High number of active connections"
+          description: "Active connections count is {{ $value }} (threshold: 1000). May indicate a connection leak or high load."
+
+      # Connection errors
+      - alert: HighConnectionErrorRate
+        expr: rate(pgshazam_connection_errors_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: proxy
+        annotations:
+          summary: "High connection error rate"
+          description: "Connection error rate is {{ $value }} errors/sec (threshold: 10/sec)"
+
+      # Long connection duration (potential connection leaks)
+      - alert: LongConnectionDuration
+        expr: histogram_quantile(0.95, rate(pgshazam_connection_duration_seconds_bucket[5m])) > 3600
+        for: 10m
+        labels:
+          severity: info
+          component: proxy
+        annotations:
+          summary: "Long connection duration detected"
+          description: "P95 connection duration is {{ $value | humanizeDuration }} (threshold: 1h). Check for connection leaks."
+
+  - name: pgshazam_routing_health
+    interval: 30s
+    rules:
+      # High shard key miss rate
+      - alert: HighShardKeyMissRate
+        expr: rate(pgshazam_shard_key_misses_total[5m]) / rate(pgshazam_queries_total[5m]) > 0.10
+        for: 10m
+        labels:
+          severity: info
+          component: routing
+        annotations:
+          summary: "High shard key miss rate"
+          description: "{{ $value | humanizePercentage }} of queries are missing shard keys (threshold: 10%). This causes scatter-gather operations."
+
+      # Critical shard key miss rate
+      - alert: CriticalShardKeyMissRate
+        expr: rate(pgshazam_shard_key_misses_total[5m]) / rate(pgshazam_queries_total[5m]) > 0.50
+        for: 5m
+        labels:
+          severity: warning
+          component: routing
+        annotations:
+          summary: "Critical shard key miss rate"
+          description: "{{ $value | humanizePercentage }} of queries are missing shard keys (threshold: 50%). Most queries cannot be routed efficiently!"
+
+      # Slow routing decisions
+      - alert: SlowRouting
+        expr: histogram_quantile(0.95, rate(pgshazam_routing_duration_seconds_bucket[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: info
+          component: routing
+        annotations:
+          summary: "Slow query routing detected"
+          description: "P95 routing duration is {{ $value | humanizeDuration }} (threshold: 10ms). Routing logic may need optimization."
+
+      # Unbalanced cluster load
+      - alert: UnbalancedClusterLoad
+        expr: |
+          (
+            max(rate(pgshazam_cluster_queries_total[5m])) -
+            min(rate(pgshazam_cluster_queries_total[5m]))
+          ) / avg(rate(pgshazam_cluster_queries_total[5m])) > 0.5
+        for: 15m
+        labels:
+          severity: info
+          component: routing
+        annotations:
+          summary: "Unbalanced load across clusters"
+          description: "Query distribution across clusters is unbalanced by more than 50%. Check sharding strategy."
+
+  - name: pgshazam_raft_cluster
+    interval: 30s
+    rules:
+      # No Raft leader
+      - alert: RaftNoLeader
+        expr: sum(pgshazam_raft_is_leader) == 0
+        for: 30s
+        labels:
+          severity: critical
+          component: raft
+        annotations:
+          summary: "No Raft leader elected"
+          description: "Raft cluster has no leader. Cluster operations may be unavailable!"
+
+      # Low Raft peer count
+      - alert: RaftLowPeerCount
+        expr: pgshazam_raft_peers < 3
+        for: 5m
+        labels:
+          severity: warning
+          component: raft
+        annotations:
+          summary: "Low Raft peer count"
+          description: "Raft cluster has only {{ $value }} peers (expected: 3+). Cluster has no fault tolerance!"
+
+      # Frequent leader changes
+      - alert: FrequentLeaderChanges
+        expr: changes(pgshazam_raft_is_leader[10m]) > 3
+        for: 10m
+        labels:
+          severity: warning
+          component: raft
+        annotations:
+          summary: "Frequent Raft leader changes"
+          description: "Raft leader has changed {{ $value }} times in the last 10 minutes. Cluster may be unstable."
+
+  - name: pgshazam_resource_usage
+    interval: 60s
+    rules:
+      # High data transfer rate (may indicate inefficient queries or data leaks)
+      - alert: HighDataTransferRate
+        expr: rate(pgshazam_bytes_sent_total[5m]) > 100000000  # 100 MB/s
+        for: 10m
+        labels:
+          severity: info
+          component: network
+        annotations:
+          summary: "High data transfer rate"
+          description: "Data transfer rate is {{ $value | humanize1024 }}B/s (threshold: 100MB/s). Check for large result sets or inefficient queries."
+
+  - name: pgshazam_parse_errors
+    interval: 30s
+    rules:
+      # High parse error rate
+      - alert: HighParseErrorRate
+        expr: rate(pgshazam_parse_errors_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          component: parser
+        annotations:
+          summary: "High query parse error rate"
+          description: "Parse error rate is {{ $value }} errors/sec (threshold: 10/sec). Check for malformed queries or parser issues."
+
+      # Parse cache effectiveness (if implemented)
+      - alert: LowParseCacheHitRate
+        expr: |
+          rate(pgshazam_parse_cache_hits_total[5m]) /
+          (rate(pgshazam_parse_cache_hits_total[5m]) + rate(pgshazam_parse_cache_misses_total[5m])) < 0.5
+        for: 15m
+        labels:
+          severity: info
+          component: parser
+        annotations:
+          summary: "Low parse cache hit rate"
+          description: "Parse cache hit rate is {{ $value | humanizePercentage }} (threshold: 50%). Cache may need tuning."

@@ -7,6 +7,8 @@ clusters:
       - postgresql://postgres:postgres@localhost:54324/postgres
 
 address: 0.0.0.0:5432
+etcd:
+  initialCluster: pg1=http://pg1_1:2380,pg2=http://pg2_1:2380,pg3=http://pg3_1:2380
 
 health:
   timeout: 20s

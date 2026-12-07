@@ -9,10 +9,10 @@ import (
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
 	"github.com/electric-saw/pg-shazam/pkg/util"
 
-	"github.com/jackc/pgconn"
-	"github.com/jackc/pgproto3/v2"
-	"github.com/jackc/pgx/v4"
-	"github.com/jackc/pgx/v4/pgxpool"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Conn struct {
@@ -26,7 +26,7 @@ func NewConn(rawConn *pgxpool.Conn) *Conn {
 	sock := rawConn.Conn().PgConn().Conn()
 	conn := &Conn{
 		conn:     rawConn,
-		front:    pgproto3.NewFrontend(pgproto3.NewChunkReader(sock), sock),
+		front:    pgproto3.NewFrontend(sock, sock),
 		MsgChan:  make(chan pgproto3.BackendMessage),
 		NextChan: make(chan struct{}),
 	}
@@ -90,7 +90,11 @@ func (c *Conn) AssumeClient(ctx context.Context, client *definitions.FrontendCli
 	}
 
 	go c.readServerConn(context.Background())
-	_, err := c.Socket().Write(lastMsg.Encode(nil))
+	encoded, err := lastMsg.Encode(nil)
+	if err != nil {
+		return err
+	}
+	_, err = c.Socket().Write(encoded)
 	if err != nil {
 		return err
 	}
@@ -125,14 +129,14 @@ func (c *Conn) AssumeClient(ctx context.Context, client *definitions.FrontendCli
 			case *definitions.Error:
 				return msg.Err
 			case *pgproto3.ReadyForQuery:
-				err := client.Backend.Send(msg)
-				if err != nil {
+				client.Backend.Send(msg)
+				if err := client.Backend.Flush(); err != nil {
 					return err
 				}
 				return nil
 			default:
-				err := client.Backend.Send(msg)
-				if err != nil {
+				client.Backend.Send(msg)
+				if err := client.Backend.Flush(); err != nil {
 					return err
 				}
 			}

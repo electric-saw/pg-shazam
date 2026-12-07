@@ -10,7 +10,7 @@ import (
 	"github.com/electric-saw/pg-shazam/internal/pkg/definitions"
 	"github.com/electric-saw/pg-shazam/internal/pkg/log"
 	"github.com/electric-saw/pg-shazam/internal/pkg/state"
-	"github.com/jackc/pgproto3/v2"
+	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 func (p *Proxy) startup(client *definitions.FrontendClient) (bool, error) {
@@ -30,8 +30,7 @@ func (p *Proxy) startup(client *definitions.FrontendClient) (bool, error) {
 				return false, err
 			}
 		case *pgproto3.CancelRequest:
-			return false, p.sendCancel(client, msg)
-
+			return true, p.handleCancelRequest(client, msg)
 		default:
 			return false, fmt.Errorf("unknown startup message: %#v", startupMessage)
 		}
@@ -47,7 +46,7 @@ func (p *Proxy) handleSSLReq(client *definitions.FrontendClient) error {
 	}
 }
 
-func (p *Proxy) sendCancel(client *definitions.FrontendClient, req *pgproto3.CancelRequest) error {
+func (p *Proxy) handleCancelRequest(client *definitions.FrontendClient, req *pgproto3.CancelRequest) error {
 	if log.IsLevel(log.TraceLevel) {
 		buf, err := json.Marshal(req)
 		if err != nil {
@@ -56,30 +55,72 @@ func (p *Proxy) sendCancel(client *definitions.FrontendClient, req *pgproto3.Can
 		log.Tracef("F -> %s", string(buf))
 	}
 
-	session, err := p.stateStore.GetSession(req.ProcessID)
+	// Use cancellation manager to handle the cancel request
+	err := p.cancellationMgr.HandleCancelRequest(req)
 	if err != nil {
-		return err
+		log.Warnf("Failed to cancel query: %v", err)
+		// Send error response but don't fail the connection
+		buf := GetBuffer(SmallBufferSize)
+		buf = buf[:0]
+
+		buf, encErr := (&pgproto3.ErrorResponse{
+			Severity: "WARNING",
+			Code:     "57014",
+			Message:  fmt.Sprintf("Failed to cancel query: %v", err),
+		}).Encode(buf)
+		if encErr != nil {
+			PutBuffer(buf)
+			return nil // Don't fail connection on encoding error
+		}
+		_, writeErr := client.Conn.Write(buf)
+		PutBuffer(buf)
+
+		if writeErr != nil {
+			return writeErr
+		}
+		return nil
 	}
 
-	err = p.stateStore.CancelQuery(session)
+	// Send success response
+	buf := GetBuffer(SmallBufferSize)
+	buf = buf[:0]
+
+	buf, err = (&pgproto3.NoticeResponse{Message: "Query cancelled successfully"}).Encode(buf)
 	if err != nil {
+		PutBuffer(buf)
 		return err
 	}
-
-	buf := (&pgproto3.NoticeResponse{Message: "Ok"}).Encode(nil)
 	_, err = client.Conn.Write(buf)
+	PutBuffer(buf)
+
 	return err
 }
 
-func (p *Proxy) handlePass(client *definitions.FrontendClient, msg *pgproto3.StartupMessage) (bool, error) {
-	if user, ok := msg.Parameters["user"]; !ok {
-		buf := (&pgproto3.ErrorResponse{Message: "User not found!"}).Encode(nil)
-		_, _ = client.Conn.Write(buf)
+func (p *Proxy) handlePass(client *definitions.FrontendClient, startupMsg *pgproto3.StartupMessage) (bool, error) {
+	if user, ok := startupMsg.Parameters["user"]; !ok {
+		buf := GetBuffer(SmallBufferSize)
+		buf = buf[:0]
+
+		buf, err := (&pgproto3.ErrorResponse{Message: "User not found!"}).Encode(buf)
+		if err == nil {
+			_, _ = client.Conn.Write(buf)
+		}
+		PutBuffer(buf)
+
 		return false, fmt.Errorf("User not found")
 	} else {
-		buf := (&pgproto3.AuthenticationCleartextPassword{}).Encode(nil)
+		buf := GetBuffer(SmallBufferSize)
+		buf = buf[:0]
 
-		_, err := client.Conn.Write(buf)
+		buf, err := (&pgproto3.AuthenticationCleartextPassword{}).Encode(buf)
+		if err != nil {
+			PutBuffer(buf)
+			return false, err
+		}
+
+		_, err = client.Conn.Write(buf)
+		PutBuffer(buf)
+
 		if err != nil {
 			return false, fmt.Errorf("error sending pass request: %s", err)
 		}
@@ -95,46 +136,75 @@ func (p *Proxy) handlePass(client *definitions.FrontendClient, msg *pgproto3.Sta
 		switch passMsg := msgFront.(type) {
 		case *pgproto3.PasswordMessage:
 
-			var buf []byte
+			// Get buffer from pool for authentication response
+			buf := GetBuffer(SmallBufferSize)
+			buf = buf[:0]
 
 			pgconn, err := p.shazam.GetROConnection(context.Background())
 			if err != nil {
+				PutBuffer(buf)
 				return false, err
 			}
 
 			defer pgconn.Release()
 
-			if ok, msg := auth.ValidateUser(pgconn, user, passMsg.Password); ok {
-				buf = (&pgproto3.AuthenticationOk{}).Encode(buf)
+			if ok, errorMsg := auth.ValidateUser(pgconn, user, passMsg.Password); ok {
+				buf, err = (&pgproto3.AuthenticationOk{}).Encode(buf)
+				if err != nil {
+					PutBuffer(buf)
+					return false, err
+				}
 				pid, secretKey := state.NewBackendKey(client.Conn)
 
 				err = p.stateStore.SetSession(&state.Session{
 					PID:    pid,
 					Secret: secretKey,
-				})
+				}, p)
 				if err != nil {
 					return false, err
 				}
 
-				client.PID = pid
+				client.ProcessID = pid
 				client.SecretKey = secretKey
+				client.Username = user
+				if db, ok := startupMsg.Parameters["database"]; ok {
+					client.CurrDatabase = db
+				}
 
-				buf = (&pgproto3.BackendKeyData{
+				buf, err = (&pgproto3.BackendKeyData{
 					ProcessID: pid,
 					SecretKey: secretKey,
 				}).Encode(buf)
+				if err != nil {
+					PutBuffer(buf)
+					return false, err
+				}
 
-				buf = (&pgproto3.ReadyForQuery{TxStatus: 'I'}).Encode(buf)
+				buf, err = (&pgproto3.ReadyForQuery{TxStatus: 'I'}).Encode(buf)
+				if err != nil {
+					PutBuffer(buf)
+					return false, err
+				}
 			} else {
-				buf = (&pgproto3.ErrorResponse{Message: msg}).Encode(buf)
-				buf = (&pgproto3.Close{}).Encode(buf)
+				buf, err = (&pgproto3.ErrorResponse{Message: errorMsg}).Encode(buf)
+				if err != nil {
+					PutBuffer(buf)
+					return false, err
+				}
+				buf, err = (&pgproto3.Close{}).Encode(buf)
+				if err != nil {
+					PutBuffer(buf)
+					return false, err
+				}
 
 			}
 			_, err = client.Conn.Write(buf)
+			PutBuffer(buf)
+
 			return false, err
 
 		default:
-			return false, fmt.Errorf("unknown pass message: %#v", msg)
+			return false, fmt.Errorf("unknown pass message: %#v", passMsg)
 		}
 	}
 }

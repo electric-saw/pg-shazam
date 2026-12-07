@@ -3,7 +3,7 @@ package backend
 import (
 	"testing"
 
-	"github.com/electric-saw/pg-shazam/internal/pkg/parser"
+	"github.com/electric-saw/pg-shazam/pkg/parser"
 	"github.com/stretchr/testify/assert"
 )
 
