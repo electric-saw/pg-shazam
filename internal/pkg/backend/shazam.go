@@ -63,7 +63,9 @@ func NewShazam(shazamCfg *config.Shazam) (*Shazam, error) {
 	}
 
 	c.ring = r
-	InitShazamCatalog(c)
+	if err := InitShazamCatalog(c); err != nil {
+		return nil, err
+	}
 
 	return c, nil
 }
@@ -128,13 +130,13 @@ func (s *Shazam) RunAllPrimaryHosts(qry string) []error {
 
 	for _, tx := range txs {
 		if len(errs) > 0 {
-			err := tx.Rollback(context.Background())
-			if err != nil {
+			// Any cluster failed: roll everything back and never commit.
+			if err := tx.Rollback(context.Background()); err != nil {
 				errs = append(errs, err)
 			}
+			continue
 		}
-		err := tx.Commit(context.Background())
-		if err != nil {
+		if err := tx.Commit(context.Background()); err != nil {
 			errs = append(errs, err)
 		}
 	}

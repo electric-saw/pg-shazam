@@ -6,11 +6,11 @@ Limits:
 
 Todo:
 
--   Adjust parser
--   Ensure table state on shazam db in all pgs
+-   ~~Adjust parser~~ (done: lexer symbols, enhanced parser, EnhancedRing)
+-   ~~Ensure table state on shazam db in all pgs~~ (done: catalog init fails fast if any primary misses it)
 -   Distributed kv state
--   Separar error e fatal e direcionar para o front o erro correto ou abortar a conexão com um fatal e msg de erro do proto3
--   Tratar erro de timeout com o pg
+-   ~~Separar error e fatal~~ (done: QueryError → proto3 ErrorResponse; fatal closes connection)
+-   ~~Tratar erro de timeout com o pg~~ (done: pool.queryTimeout, cancels query and reports 57014)
 
 https://github.com/mackerelio/go-osstat
 

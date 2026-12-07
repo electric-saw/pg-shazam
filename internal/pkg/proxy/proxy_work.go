@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/electric-saw/pg-shazam/internal/pkg/backend"
@@ -346,8 +347,9 @@ func (p *Proxy) handleDDLOperation(client *definitions.FrontendClient, qry *pars
 	errs := p.shazam.RunAllPrimaryHosts(queryString)
 	if len(errs) > 0 {
 		log.Errorf("Fail to run '%s' on all primary %v", queryString, errs)
-		// For DDL operations, we should probably return error if any primary fails
-		// But for backward compatibility, we continue
+		// DDL failed on at least one cluster: report to the client and do
+		// not register the shard definition (non-fatal, connection stays).
+		return QueryError(fmt.Errorf("DDL failed on some primaries: %v", errs))
 	}
 
 	// Handle shard definitions
